@@ -85,6 +85,9 @@
 #     * Preparation for further or updated write methods, like bluetooth.
 #     * Automatic or manual write method and device selection, See -M and -D (substituting -H) resp.
 #       get_available_methods() and get_available_device_ids().
+# v0.15, 2026-12-26     Animated GIFs (and other multi-frame images) can be uploaded directly, see --frame-width.
+#                       Images are scaled down to fit. New options --invert and --preview.
+#                       Palette colors and transparency of images are respected.
 
 
 import argparse
@@ -96,7 +99,7 @@ from array import array
 from datetime import datetime
 
 
-__version = "0.14"
+__version = "0.15"
 
 
 class SimpleTextAndIcons:
@@ -319,13 +322,36 @@ class SimpleTextAndIcons:
     for i in bitmap_named:
         bitmap_builtin[bitmap_named[i][2]] = bitmap_named[i]
 
-    def __init__(self):
+    # Frames per second of the animation mode (5) for the speeds 1..8, by frame width.
+    # 48: as listed in --mode-help for the original firmware.
+    # 44: from the source code of https://github.com/fossasia/badgemagic-firmware (5 steps of 200ms..25ms per frame).
+    animation_fps = {
+        48: (1.2, 1.3, 2.0, 2.4, 2.8, 4.5, 7.5, 15.0),
+        44: (1.0, 1.1, 1.3, 1.6, 2.0, 2.7, 4.0, 8.0),
+    }
+
+    # The device memory holds 8192 bytes, including a header of 64 bytes.
+    max_byte_columns = (8192 - 64) // 11
+
+    # Image formats that are treated as an animation, if they contain more than one frame. (Others, like the
+    # MPO files of some phone cameras, have additional pictures that are not meant as an animation.)
+    animation_formats = ('GIF', 'PNG', 'WEBP')
+
+    def __init__(self, frame_width=48, invert=False):
+        """frame_width is the number of pixel columns the firmware shows per animation frame. It is only used for
+            images with more than one frame.
+            invert lights the dark pixels of image files instead of the bright ones.
+        """
+        if frame_width not in SimpleTextAndIcons.animation_fps:
+            raise ValueError("Unsupported frame width: " + str(frame_width))
+        self.frame_width = frame_width
+        self.invert = invert
         self.bitmap_preloaded = [([], 0)]
         self.bitmaps_preloaded_unused = False
 
     def add_preload_img(self, filename):
         """Still used by main, but deprecated. PLease use ":"-notation for bitmap() / bitmap_text()"""
-        self.bitmap_preloaded.append(SimpleTextAndIcons.bitmap_img(filename))
+        self.bitmap_preloaded.append(SimpleTextAndIcons.bitmap_img(filename, self.invert))
         self.bitmaps_preloaded_unused = True
 
     def are_preloaded_unused(self):
@@ -368,7 +394,7 @@ class SimpleTextAndIcons:
             if re.match('^[0-9]*$', name):  # py3 name.isdecimal()
                 return chr(int(name))
             if '.' in name:
-                self.bitmap_preloaded.append(SimpleTextAndIcons.bitmap_img(name))
+                self.bitmap_preloaded.append(SimpleTextAndIcons.bitmap_img(name, self.invert))
                 return chr(len(self.bitmap_preloaded) - 1)
             return SimpleTextAndIcons.bitmap_named[name][2]
 
@@ -382,12 +408,31 @@ class SimpleTextAndIcons:
         return buf, cols
 
     @staticmethod
-    def bitmap_img(file):
+    def bitmap_img(file, invert=False):
         """Returns a tuple of (buffer, length_in_byte_columns) representing the given image file.
+            Images higher than 11 pixels are scaled down, smaller ones are centered vertically.
             It has to be an 8-bit grayscale image or a color image with 8 bit per channel. Color pixels are converted to
-            grayscale by arithmetic mean. Threshold for an active led is then > 127.
+            grayscale by arithmetic mean. Threshold for an active led is then > 127. Transparent pixels are off.
+            Only the first frame of an animated image is used, see animation() for all of them.
             If the width is not a multiple on 8 it will be padded with empty pixel-columns.
         """
+        im = SimpleTextAndIcons._open_image(file)
+        print("fetching bitmap from file %s -> (%d x %d)" % (file, im.width, im.height))
+        if SimpleTextAndIcons._is_animated(im):
+            print("%s: using the first of %d frames only. To see the animation, do not combine it with text."
+                  % (file, im.n_frames))
+        prepared = SimpleTextAndIcons._flatten(im, invert)
+        if im.height != 11:
+            size = SimpleTextAndIcons._fit_size(im.size)
+            prepared = SimpleTextAndIcons._place(prepared, size, (size[0], 11), (0, (11 - size[1]) // 2))
+            print("%s: image height is not 11px, picture is now %d x %d" % (file, size[0], size[1]))
+        result = SimpleTextAndIcons._image_to_bitmap(prepared, file)
+        SimpleTextAndIcons._print_invert_hint(result[0], prepared.width * 11, file)
+        im.close()
+        return result
+
+    @staticmethod
+    def _open_image(file):
         try:
             from PIL import Image
         except:
@@ -395,11 +440,58 @@ class SimpleTextAndIcons:
             print("$ pip install pillow")
             LedNameBadge._print_common_install_hints('pillow', 'python3-pillow')
             sys.exit(1)
+        return Image.open(file)
 
-        im = Image.open(file)
-        print("fetching bitmap from file %s -> (%d x %d)" % (file, im.width, im.height))
-        if im.height != 11:
-            sys.exit("%s: image height must be 11px. Seen %d" % (file, im.height))
+    @staticmethod
+    def _is_animated(im):
+        return im.format in SimpleTextAndIcons.animation_formats and getattr(im, 'n_frames', 1) > 1
+
+    @staticmethod
+    def _flatten(im, invert=False):
+        """Resolves palette colors, transparency and inversion. Transparent pixels are off in any case.
+            Images that need none of that are returned unchanged.
+        """
+        has_alpha = im.mode in ('P', 'PA', 'LA', 'RGBA') or 'transparency' in im.info
+        if not has_alpha and not invert:
+            return im
+        from PIL import Image, ImageOps
+        if has_alpha:
+            rgba = im.convert('RGBA')
+            background = Image.new('RGBA', rgba.size, (255, 255, 255, 255) if invert else (0, 0, 0, 255))
+            im = Image.alpha_composite(background, rgba)
+        im = im.convert('RGB')
+        return ImageOps.invert(im) if invert else im
+
+    @staticmethod
+    def _fit_size(size, max_width=None):
+        """Returns the size scaled down to 11 pixels height and to max_width, keeping the proportions.
+            Smaller images are not enlarged.
+        """
+        scale = min(1.0, 11.0 / size[1])
+        if max_width:
+            scale = min(scale, float(max_width) / size[0])
+        return max(1, int(round(size[0] * scale))), max(1, int(round(size[1] * scale)))
+
+    @staticmethod
+    def _place(im, size, canvas_size, position):
+        """Scales the image to size and puts it on an otherwise dark canvas."""
+        from PIL import Image
+        im = im.convert('RGB')
+        if im.size != size:
+            im = im.resize(size, Image.BOX)
+        canvas = Image.new('RGB', canvas_size)
+        canvas.paste(im, position)
+        return canvas
+
+    @staticmethod
+    def _print_invert_hint(buf, pixels, file):
+        lit = sum(bin(b).count('1') for b in buf)
+        if lit == 0 or lit * 2 > pixels:
+            print("%s: %s of the pixels are lit. If that is not intended, try again with(out) option --invert."
+                  % (file, 'None' if lit == 0 else 'More than half'))
+
+    @staticmethod
+    def _image_to_bitmap(im, file):
         buf = array('B')
         cols = int((im.width + 7) / 8)
         for col in range(cols):
@@ -420,15 +512,105 @@ class SimpleTextAndIcons:
                             bit_val = 1 << (7 - bit)
                         byte_val += bit_val
                 buf.append(byte_val)
-        im.close()
         return buf, cols
 
+    @staticmethod
+    def _animation_file(arg):
+        """Returns the file name, if arg is nothing but an image file with more than one frame, given either as a path
+            or in ":"-notation. Otherwise, returns None.
+        """
+        file = arg
+        if not os.path.exists(arg):
+            m = re.match(r'^:([^:]*\.[^:]*):$', arg)
+            if not m or not os.path.exists(m.group(1)):
+                return None
+            file = m.group(1)
+        im = SimpleTextAndIcons._open_image(file)
+        animated = SimpleTextAndIcons._is_animated(im)
+        im.close()
+        return file if animated else None
+
+    def animation(self, arg):
+        """If arg is nothing but an animated image file (e.g. a GIF), returns a tuple of (buffer,
+            length_in_byte_columns, speed). Otherwise, returns None.
+            The frames are placed side by side, each filled up with empty columns to the frame width.
+            Larger frames are scaled down. Frames being only up to 4 columns too wide are cropped instead.
+            The speed (1..8) is the one closest to the average timing of the file. Use it together with mode 5.
+        """
+        file = SimpleTextAndIcons._animation_file(arg)
+        if file is None:
+            return None
+        from PIL import Image
+
+        im = SimpleTextAndIcons._open_image(file)
+        width = self.frame_width
+        print("fetching animation from file %s -> %d frames (%d x %d)" % (file, im.n_frames, im.width, im.height))
+        if im.height <= 11 and im.width <= width + 4:
+            size = im.size
+        else:
+            size = SimpleTextAndIcons._fit_size(im.size, 44)
+            print("%s: frames do not fit, scaling them to %d x %d" % (file, size[0], size[1]))
+        # Center small pictures on the 44 columns every badge has, and crop pictures being slightly too wide.
+        x = (width - size[0]) // 2 if size[0] > width else max(0, (44 - size[0]) // 2)
+        position = (x, (11 - size[1]) // 2)
+        max_frames = SimpleTextAndIcons.max_byte_columns * 8 // width
+        if im.n_frames > max_frames:
+            sys.exit("%s: at most %d frames fit on the device. Seen %d" % (file, max_frames, im.n_frames))
+
+        frames = []
+        duration = 0
+        for i in range(im.n_frames):
+            im.seek(i)
+            frame_duration = im.info.get('duration', 0)
+            # Like web browsers do: files without a usable timing run at 10 fps
+            duration += frame_duration if frame_duration > 10 else 100
+            frames.append(SimpleTextAndIcons._place(
+                SimpleTextAndIcons._flatten(im, self.invert), size, (width, 11), position))
+        im.close()
+        fps = 1000.0 * len(frames) / duration
+
+        if len(frames) * width % 8:
+            # The data is organized in columns of 8 pixels. The padding would be shown as an additional empty frame.
+            if len(frames) * 2 <= max_frames:
+                frames = frames * 2
+            else:
+                frames.append(frames[-1])
+
+        strip = Image.new('RGB', (len(frames) * width, 11))
+        for i, frame in enumerate(frames):
+            strip.paste(frame, (i * width, 0))
+        buf, cols = SimpleTextAndIcons._image_to_bitmap(strip, file)
+
+        SimpleTextAndIcons._print_invert_hint(buf, strip.width * 11, file)
+
+        speeds = SimpleTextAndIcons.animation_fps[width]
+        speed = min(range(8), key=lambda i: abs(1 / speeds[i] - 1 / fps)) + 1
+        print("%s: the file runs at %.1f fps, closest speed is %d (ca. %.1f fps)" % (
+            file, fps, speed, speeds[speed - 1]))
+        return buf, cols, speed
+
+    @staticmethod
+    def preview(bitmap, width=80):
+        """Returns the given bitmap as printable text, cut into blocks of the given number of pixel columns.
+            bitmap is a tuple of (buffer, length_in_byte_columns) with 11 bytes per byte-column.
+        """
+        buf, cols = bitmap
+        rows = []
+        for row in range(11):
+            bits = ''.join('{:08b}'.format(buf[col * 11 + row]) for col in range(cols))
+            rows.append(bits.replace('0', '.').replace('1', '#'))
+        return '\n\n'.join('\n'.join(r[x:x + width] for r in rows) for x in range(0, cols * 8, width))
+
     def bitmap(self, arg):
-        """If arg is a valid and existing path name, we load it as an image.
+        """If arg is nothing but an animated image file, we load all of its frames, see animation().
+            If arg is a valid and existing path name, we load it as an image.
             Otherwise, we take it as a string (with ":"-notation, see bitmap_text()).
         """
+        animation = self.animation(arg)
+        if animation:
+            return animation[:2]
         if os.path.exists(arg):
-            return SimpleTextAndIcons.bitmap_img(arg)
+            return SimpleTextAndIcons.bitmap_img(arg, self.invert)
         return self.bitmap_text(arg)
 
 
@@ -1109,11 +1291,18 @@ def main():
                         '--device-id',
                         default='auto',
                         help="Force using the given device id, if ambiguous. Use one of 'auto', 'list' or whatever list is printing.")
-    parser.add_argument('-s', '--speed', default='4', help="Scroll speed (Range 1..8). Up to 8 comma-separated values.")
+    parser.add_argument('-s', '--speed', default=None,
+                        help="Scroll speed (Range 1..8). Up to 8 comma-separated values. Default is 4, or the closest match to the timing of an animated image.")
     parser.add_argument('-B', '--brightness', default='100',
                         help="Brightness for the display in percent: 25, 50, 75, or 100.")
-    parser.add_argument('-m', '--mode', default='0',
-                        help="Up to 8 mode values: Scroll-left(0) -right(1) -up(2) -down(3); still-centered(4); animation(5); drop-down(6); curtain(7); laser(8); See '--mode-help' for more details.")
+    parser.add_argument('-m', '--mode', default=None,
+                        help="Up to 8 mode values: Scroll-left(0) -right(1) -up(2) -down(3); still-centered(4); animation(5); drop-down(6); curtain(7); laser(8); Default is 0, or 5 for an animated image. See '--mode-help' for more details.")
+    parser.add_argument('-w', '--frame-width', type=int, choices=(44, 48), default=48,
+                        help="Pixel columns per frame, when uploading an animated image: (default) 48 for the original firmware, 44 for the open-source badgemagic-firmware.")
+    parser.add_argument('-i', '--invert', action='store_true',
+                        help="Light the dark pixels of image files instead of the bright ones. Transparent pixels stay off.")
+    parser.add_argument('-P', '--preview', action='store_true',
+                        help="Print the messages as text and exit. Does not write anything to the device.")
     parser.add_argument('-b', '--blink', default='0', help="1: blinking, 0: normal. Up to 8 comma-separated values.")
     parser.add_argument('-a',
                         '--ants',
@@ -1135,6 +1324,10 @@ def main():
      Animation frames are 6 character (or 48px) wide. Upload an animation of
      N frames as one image N*48 pixels wide, 11 pixels high.
      Frames run from left to right and repeat endless.
+     Animated GIFs can be given directly. They are scaled down if needed and
+     converted to such an image, and mode and speed are set automatically:
+      sudo %s :animation.gif:
+     The open-source badgemagic-firmware needs -w 44 for that.
      Speeds [1..8] result in ca. [1.2 1.3 2.0 2.4 2.8 4.5 7.5 15] fps.
     
      Example of a slowly beating heart:
@@ -1148,22 +1341,44 @@ def main():
      One significant difference is: The text of the first message stays visible after
      upload, even if the USB cable remains connected.
      (No "rotation" or "smoothing"(?) effect can be expected, though)
-    """ % sys.argv[0])
+    """ % (sys.argv[0], sys.argv[0]))
     args = parser.parse_args()
 
-    creator = SimpleTextAndIcons()
+    creator = SimpleTextAndIcons(args.frame_width, args.invert)
 
     if args.preload:
         for filename in args.preload:
             creator.add_preload_img(filename)
 
     msg_bitmaps = []
+    default_speeds = []
+    default_modes = []
     for msg_arg in args.message:
-        msg_bitmaps.append(creator.bitmap(msg_arg))
+        animation = creator.animation(msg_arg)
+        if animation:
+            msg_bitmaps.append(animation[:2])
+            default_speeds.append(animation[2])
+            default_modes.append(5)
+        else:
+            msg_bitmaps.append(creator.bitmap(msg_arg))
+            default_speeds.append(4)
+            default_modes.append(0)
 
     if creator.are_preloaded_unused():
         print(
             "\nWARNING:\n Your preloaded images are not used.\n Try without '-p' or embed the control character '^A' in your message.\n")
+
+    speeds = split_to_ints(args.speed) if args.speed else default_speeds
+    modes = split_to_ints(args.mode) if args.mode else default_modes
+
+    if args.preview:
+        for i, msg_bitmap in enumerate(msg_bitmaps):
+            mode = modes[min(i, len(modes) - 1)]
+            speed = speeds[min(i, len(speeds) - 1)]
+            print("\nMessage %d (mode %d, speed %d):" % (i + 1, mode, speed))
+            print(SimpleTextAndIcons.preview(msg_bitmap, args.frame_width if mode == 5 else 80))
+        print("\nPreview only, nothing was written to the device.")
+        sys.exit(0)
 
     if '12' in args.type or '12' in sys.argv[0]:
         print("Type: 12x48")
@@ -1176,8 +1391,6 @@ def main():
         print("Type: 11x44")
 
     lengths = [b[1] for b in msg_bitmaps]
-    speeds = split_to_ints(args.speed)
-    modes = split_to_ints(args.mode)
     blinks = split_to_ints(args.blink)
     ants = split_to_ints(args.ants)
     brightness = int(args.brightness)

@@ -207,6 +207,19 @@ plays a doom game video.
 
 ![LED Mini Board](photos/doom.gif)
 
+    python ./led-badge-11x44.py :animation.gif:
+
+plays an animated GIF, see [Animations](#animations).
+
+    python ./led-badge-11x44.py --preview :animation.gif:
+
+prints the pixels as text. Does not write anything to the device, and does not need one.
+
+    python ./led-badge-11x44.py --invert :drawing.png:
+
+lights the dark pixels of an image instead of the bright ones. Use it for dark drawings on a light background.
+Transparent pixels stay off in both cases.
+
     python ./led-badge-11x44.py --list-names
 
 prints the list of builtin icon names, including :happy: :happy2: :heart: :HEART: :heart2: :HEART2: :fablab: :bicycle: :
@@ -232,12 +245,12 @@ prints some condensed help:
 
 <pre>
 usage: lednamebadge.py [-h] [-t TYPE] [-H HID] [-M METHOD] [-D DEVICE_ID]
-                       [-s SPEED] [-B BRIGHTNESS] [-m MODE] [-b BLINK]
-                       [-a ANTS] [-l]
+                       [-s SPEED] [-B BRIGHTNESS] [-m MODE] [-w {44,48}] [-i]
+                       [-P] [-b BLINK] [-a ANTS] [-l]
                        MESSAGE [MESSAGE ...]
 
 Upload messages or graphics to a 11x44 led badge via USB HID.
-Version 0.14 from https://github.com/jnweiger/led-badge-ls32
+Version 0.15 from https://github.com/jnweiger/led-badge-ls32
  -- see there for more examples and for updates.
 
 positional arguments:
@@ -247,32 +260,38 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  -t TYPE, --type TYPE  Type of display: supported values are 12x48 or
+  -t, --type TYPE       Type of display: supported values are 12x48 or
                         (default) 11x44. Rename the program to led-
                         badge-12x48, to switch the default.
-  -H HID, --hid HID     Deprecated, only for backwards compatibility, please
+  -H, --hid HID         Deprecated, only for backwards compatibility, please
                         use -M! Set to 1 to ensure connect via HID API,
                         program will then not fallback to usb.core library.
-  -M METHOD, --method METHOD
-                        Force using the given write method. Use one of 'auto',
+  -M, --method METHOD   Force using the given write method. Use one of 'auto',
                         'list' or whatever list is printing.
-  -D DEVICE_ID, --device-id DEVICE_ID
-                        Force using the given device id, if ambiguous. Use
-                        one of 'auto', 'list' or whatever list is printing.
-  -s SPEED, --speed SPEED
-                        Scroll speed (Range 1..8). Up to 8 comma-separated
-                        values.
-  -B BRIGHTNESS, --brightness BRIGHTNESS
+  -D, --device-id DEVICE_ID
+                        Force using the given device id, if ambiguous. Use one
+                        of 'auto', 'list' or whatever list is printing.
+  -s, --speed SPEED     Scroll speed (Range 1..8). Up to 8 comma-separated
+                        values. Default is 4, or the closest match to the
+                        timing of an animated image.
+  -B, --brightness BRIGHTNESS
                         Brightness for the display in percent: 25, 50, 75, or
                         100.
-  -m MODE, --mode MODE  Up to 8 mode values: Scroll-left(0) -right(1) -up(2)
+  -m, --mode MODE       Up to 8 mode values: Scroll-left(0) -right(1) -up(2)
                         -down(3); still-centered(4); animation(5); drop-
-                        down(6); curtain(7); laser(8); See '--mode-help' for
-                        more details.
-  -b BLINK, --blink BLINK
-                        1: blinking, 0: normal. Up to 8 comma-separated
+                        down(6); curtain(7); laser(8); Default is 0, or 5 for
+                        an animated image. See '--mode-help' for more details.
+  -w, --frame-width {44,48}
+                        Pixel columns per frame, when uploading an animated
+                        image: (default) 48 for the original firmware, 44 for
+                        the open-source badgemagic-firmware.
+  -i, --invert          Light the dark pixels of image files instead of the
+                        bright ones. Transparent pixels stay off.
+  -P, --preview         Print the messages as text and exit. Does not write
+                        anything to the device.
+  -b, --blink BLINK     1: blinking, 0: normal. Up to 8 comma-separated
                         values.
-  -a ANTS, --ants ANTS  1: animated border, 0: normal. Up to 8 comma-separated
+  -a, --ants ANTS       1: animated border, 0: normal. Up to 8 comma-separated
                         values.
   -l, --list-names      list named icons to be embedded in messages and exit.
 
@@ -300,7 +319,30 @@ listed device ids to program that specific device. The default for both options 
 device found with preferably the write method `hidapi`. The IDs for the same device are different depending on the
 write method. Also, they can change between computer startups or reconnects.
 
+### Images
+
+Images are scaled down to a height of 11 pixels if they are higher. Smaller images are not enlarged. Bright pixels
+are lit. Pictures drawn with 11 pixels height in the first place will look best.
+
 ### Animations
+
+#### Animated GIFs
+
+An animated GIF can be given directly, either as a path or within colons. If you do not give a mode or speed,
+the animation mode (5) and the speed closest to the average timing of the GIF are used.
+
+    python ./led-badge-11x44.py :animation.gif:
+
+- Draw frames of 44x11 pixels for best results. Larger frames are scaled down, smaller ones are centered.
+- The GIF has to be the whole message. Combined with text, only its first frame is shown.
+- The number of pixel columns per frame depends on the firmware of the device. The default is 48. For the open-source
+  [badgemagic-firmware](https://github.com/fossasia/badgemagic-firmware), use `--frame-width 44` (or `-w 44`).
+  If the animation moves sideways from frame to frame, try the other value.
+- The maximum is 123 frames with a frame width of 48, and 134 frames with a frame width of 44.
+- With a frame width of 44 and an odd number of frames, the animation is stored twice. Otherwise, the device would show
+  an additional, nearly empty frame. If there is no space for that, the last frame is stored twice instead.
+
+#### Prepared images
 
 See the gfx/starfield folder for examples. An animation of N frames is provided as an image N*48 pixels wide,
 for both 48 and 44 pixel wide devices.
