@@ -77,7 +77,34 @@ class Test(TestCase):
         self.assertEqual(testee().bitmap(name), testee().bitmap(':' + name + ':'))
 
     def test_within_text_uses_first_frame(self):
-        self.assertEqual(6 + 1, testee().bitmap('A:' + self.gif(2) + ':')[1])
+        """The frames differ in their dots: (0, 0) in the first and (1, 0) in the second one"""
+        bitmap = testee().bitmap('A:' + self.gif(2) + ':')
+        self.assertEqual(6 + 1, bitmap[1])
+        self.assertEqual({(8, 0)}, {(x, y) for x, y in lit(bitmap) if x >= 8})
+
+    def test_12x48(self):
+        creator = testee(48, is_12x48=True)
+        self.assertEqual({(19, 1), (48 + 20, 1)}, lit(creator.bitmap(self.gif(2, size=(10, 8)))))
+        self.assertEqual({(0, 0), (48 + 1, 0)}, lit(creator.bitmap(self.gif(2, size=(480, 110), dot=(10, 10)))))
+        self.assertEqual(112 * 6, creator.animation(self.many(112))[1])
+        with self.assertRaises(SystemExit):
+            creator.animation(self.many(113))
+
+    def test_existing_file_that_is_no_image_is_text(self):
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(self.dir)
+        os.mkdir('Music')
+        with open('Hello', 'w') as f:
+            f.write('no image')
+        for text in ('Hello', 'Music'):
+            self.assertEqual(testee().bitmap_text(text), testee().bitmap(text))
+
+    def test_broken_image_is_not_sent_as_text(self):
+        with open(self.path('broken.gif'), 'w') as f:
+            f.write('no image')
+        with self.assertRaises(SystemExit):
+            testee().bitmap(self.path('broken.gif'))
 
     def test_scaled_up_export(self):
         """e.g. exported from a pixel editor with factor 10"""
@@ -161,9 +188,10 @@ class Test(TestCase):
         self.assertIn('\n#' + '.' * 43 + '\n', out)
 
     def test_main_missing_image_is_not_sent_as_text(self):
-        with patch.object(sys, 'argv', ['badge', 'missing.gif']), \
-                patch.object(lednamebadge.LedNameBadge, 'write') as write:
-            with self.assertRaises(SystemExit) as e:
-                lednamebadge.main()
-        self.assertIn('file not found', e.exception.code)
-        write.assert_not_called()
+        for name in ('missing.gif', 'missing.tiff'):
+            with patch.object(sys, 'argv', ['badge', name]), \
+                    patch.object(lednamebadge.LedNameBadge, 'write') as write:
+                with self.assertRaises(SystemExit) as e:
+                    lednamebadge.main()
+            self.assertIn('file not found', e.exception.code)
+            write.assert_not_called()

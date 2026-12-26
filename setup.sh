@@ -22,12 +22,18 @@ else
     echo "Unknown package manager. Please install pyusb and pillow for Python 3 yourself."
 fi
 
-sudo cp 99-led-badge-44x11.rules /etc/udev/rules.d/
+rules=99-led-badge-44x11.rules
+if [ -e "/etc/udev/rules.d/$rules" ] && ! cmp -s "$rules" "/etc/udev/rules.d/$rules"; then
+    echo "/etc/udev/rules.d/$rules exists with different content, leaving it unchanged."
+else
+    sudo cp "$rules" /etc/udev/rules.d/
+fi
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 
-if [ -e "$link" ] && [ ! -L "$link" ]; then
-    echo "$link already exists and is something else. Use $dir/badge instead."
+# An existing command is only replaced, if it is a link to a copy of this tool.
+if [ -e "$link" ] && { [ ! -L "$link" ] || [ ! -e "$(dirname "$(readlink -f "$link")")/lednamebadge.py" ]; }; then
+    echo "$link already exists and is something else, leaving it unchanged. Use $dir/badge instead."
 else
     sudo mkdir -p /usr/local/bin
     sudo ln -sfn "$dir/badge" "$link"

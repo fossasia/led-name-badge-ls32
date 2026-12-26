@@ -352,7 +352,8 @@ the animation mode (5) and the speed closest to the average timing of the GIF ar
 - Frames are stored 44 pixel columns wide, as the open-source
   [badgemagic-firmware](https://github.com/fossasia/badgemagic-firmware) expects it (48 for type 12x48).
   Other firmware may need 48 columns: if the animation moves sideways from frame to frame, try `-w 48`.
-- The maximum is 134 frames with a frame width of 44, and 123 frames with a frame width of 48.
+- The maximum is 134 frames with a frame width of 44, 123 frames with a frame width of 48, and 112 frames for type
+  12x48.
 - With a frame width of 44 and an odd number of frames, the animation is stored twice. Otherwise, the device would show
   an additional, nearly empty frame. If there is no space for that, the last frame is stored twice instead.
 

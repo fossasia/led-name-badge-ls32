@@ -330,22 +330,26 @@ class SimpleTextAndIcons:
         44: (1.0, 1.1, 1.3, 1.6, 2.0, 2.7, 4.0, 8.0),
     }
 
-    # The device memory holds 8192 bytes, including a header of 64 bytes.
-    max_byte_columns = (8192 - 64) // 11
-
     # Image formats that are treated as an animation, if they contain more than one frame. (Others, like the
     # MPO files of some phone cameras, have additional pictures that are not meant as an animation.)
     animation_formats = ('GIF', 'PNG', 'WEBP')
 
-    def __init__(self, frame_width=44, invert=False):
+    # Files with these endings are never taken as text
+    image_file_pattern = re.compile(r'^[^:]+\.(gif|png|jpe?g|webp|bmp|tiff?)$', re.IGNORECASE)
+
+    def __init__(self, frame_width=44, invert=False, is_12x48=False):
         """frame_width is the number of pixel columns the firmware shows per animation frame. It is only used for
             images with more than one frame.
             invert lights the dark pixels of image files instead of the bright ones.
+            is_12x48 tells the type of the device. Animations are fitted to its size and memory.
         """
         if frame_width not in SimpleTextAndIcons.animation_fps:
             raise ValueError("Unsupported frame width: " + str(frame_width))
         self.frame_width = frame_width
         self.invert = invert
+        self.display_width = 48 if is_12x48 else 44
+        # The device memory holds 8192 bytes, including a header of 64 bytes.
+        self.max_byte_columns = (8192 - 64) // (12 if is_12x48 else 11)
         self.bitmap_preloaded = [([], 0)]
         self.bitmaps_preloaded_unused = False
 
@@ -515,14 +519,29 @@ class SimpleTextAndIcons:
         return buf, cols
 
     @staticmethod
+    def _is_image_file(path):
+        """Returns True, if path is an existing image. Other existing files are no images, unless their name says so:
+            then we stop here instead of sending the file name as text.
+        """
+        if not os.path.isfile(path):
+            return False
+        try:
+            SimpleTextAndIcons._open_image(path).close()
+            return True
+        except IOError as e:
+            if SimpleTextAndIcons.image_file_pattern.match(path):
+                sys.exit("%s: cannot read the image: %s" % (path, e))
+            return False
+
+    @staticmethod
     def _animation_file(arg):
         """Returns the file name, if arg is nothing but an image file with more than one frame, given either as a path
             or in ":"-notation. Otherwise, returns None.
         """
         file = arg
-        if not os.path.exists(arg):
+        if not SimpleTextAndIcons._is_image_file(arg):
             m = re.match(r'^:([^:]*\.[^:]*):$', arg)
-            if not m or not os.path.exists(m.group(1)):
+            if not m or not SimpleTextAndIcons._is_image_file(m.group(1)):
                 return None
             file = m.group(1)
         im = SimpleTextAndIcons._open_image(file)
@@ -548,12 +567,12 @@ class SimpleTextAndIcons:
         if im.height <= 11 and im.width <= width + 4:
             size = im.size
         else:
-            size = SimpleTextAndIcons._fit_size(im.size, 44)
+            size = SimpleTextAndIcons._fit_size(im.size, min(width, self.display_width))
             print("%s: frames do not fit, scaling them to %d x %d" % (file, size[0], size[1]))
-        # Center small pictures on the 44 columns every badge has, and crop pictures being slightly too wide.
-        x = (width - size[0]) // 2 if size[0] > width else max(0, (44 - size[0]) // 2)
+        # Center small pictures on the columns the display really has, and crop pictures being slightly too wide.
+        x = (width - size[0]) // 2 if size[0] > width else max(0, (min(width, self.display_width) - size[0]) // 2)
         position = (x, (11 - size[1]) // 2)
-        max_frames = SimpleTextAndIcons.max_byte_columns * 8 // width
+        max_frames = self.max_byte_columns * 8 // width
         if im.n_frames > max_frames:
             sys.exit("%s: at most %d frames fit on the device. Seen %d" % (file, max_frames, im.n_frames))
 
@@ -609,7 +628,7 @@ class SimpleTextAndIcons:
         animation = self.animation(arg)
         if animation:
             return animation[:2]
-        if os.path.exists(arg):
+        if SimpleTextAndIcons._is_image_file(arg):
             return SimpleTextAndIcons.bitmap_img(arg, self.invert)
         return self.bitmap_text(arg)
 
@@ -1325,7 +1344,8 @@ def main():
      N frames as one image N*48 pixels wide, 11 pixels high.
      Frames run from left to right and repeat endless.
      Animated GIFs can be given directly. They are scaled down if needed and
-     converted to such an image, and mode and speed are set automatically:
+     converted to such an image, but with 44 columns per frame by default (48 for
+     type 12x48). Mode and speed are set automatically:
       sudo %s :animation.gif:
      If the animation moves sideways from frame to frame, try -w 48.
      Speeds [1..8] result in ca. [1.2 1.3 2.0 2.4 2.8 4.5 7.5 15] fps.
@@ -1347,7 +1367,7 @@ def main():
     is_12x48 = '12' in args.type or '12' in sys.argv[0]
     if not args.frame_width:
         args.frame_width = 48 if is_12x48 else 44
-    creator = SimpleTextAndIcons(args.frame_width, args.invert)
+    creator = SimpleTextAndIcons(args.frame_width, args.invert, is_12x48)
 
     if args.preload:
         for filename in args.preload:
@@ -1357,7 +1377,7 @@ def main():
     default_speeds = []
     default_modes = []
     for msg_arg in args.message:
-        if re.match(r'^[^:]+\.(gif|png|jpe?g|webp|bmp)$', msg_arg, re.IGNORECASE) and not os.path.exists(msg_arg):
+        if SimpleTextAndIcons.image_file_pattern.match(msg_arg) and not os.path.exists(msg_arg):
             sys.exit("%s: file not found" % msg_arg)
         animation = creator.animation(msg_arg)
         if animation:
