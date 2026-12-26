@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+# Short name for lednamebadge.py, see "Quick start" in README.md.
+import lednamebadge
+
+lednamebadge.main()

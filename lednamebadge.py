@@ -1354,6 +1354,8 @@ def main():
     default_speeds = []
     default_modes = []
     for msg_arg in args.message:
+        if re.match(r'^[^:]+\.(gif|png|jpe?g|webp|bmp)$', msg_arg, re.IGNORECASE) and not os.path.exists(msg_arg):
+            sys.exit("%s: file not found" % msg_arg)
         animation = creator.animation(msg_arg)
         if animation:
             msg_bitmaps.append(animation[:2])

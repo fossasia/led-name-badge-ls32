@@ -8,6 +8,20 @@ Added Accentuated french Characters
 
 ![French LED Mini Board](photos/accentuated.gif)
 
+## Quick start (Linux)
+
+Once, to install (this needs `git` and `sudo`):
+
+    git clone https://github.com/fossasia/led-name-badge-ls32 badge
+    badge/setup.sh
+
+Then connect the badge and send something, from any folder:
+
+    badge Hello
+    badge my-art.gif
+
+`badge` takes the same options as `led-badge-11x44.py` in the examples below. Keep the folder, the command uses it.
+
 ## Hardware
 
 The types supported by this project have an array of

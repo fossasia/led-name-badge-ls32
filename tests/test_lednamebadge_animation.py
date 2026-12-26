@@ -153,3 +153,11 @@ class Test(TestCase):
         self.assertEqual([], written)
         self.assertIn('mode 5', out)
         self.assertIn('\n#' + '.' * 47 + '\n', out)
+
+    def test_main_missing_image_is_not_sent_as_text(self):
+        with patch.object(sys, 'argv', ['badge', 'missing.gif']), \
+                patch.object(lednamebadge.LedNameBadge, 'write') as write:
+            with self.assertRaises(SystemExit) as e:
+                lednamebadge.main()
+        self.assertIn('file not found', e.exception.code)
+        write.assert_not_called()
