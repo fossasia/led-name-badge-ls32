@@ -82,6 +82,10 @@ class Test(TestCase):
         self.assertEqual(6 + 1, bitmap[1])
         self.assertEqual({(8, 0)}, {(x, y) for x, y in lit(bitmap) if x >= 8})
 
+    def test_icon_after_literal_colon(self):
+        self.assertEqual(testee().bitmap('Note:: I :HEART:'), testee().bitmap('Note: I :HEART:'))
+        self.assertEqual(testee().bitmap('12::30 :HEART:'), testee().bitmap('12:30 :HEART:'))
+
     def test_12x48(self):
         creator = testee(48, is_12x48=True)
         self.assertEqual({(19, 1), (48 + 20, 1)}, lit(creator.bitmap(self.gif(2, size=(10, 8)))))
@@ -188,7 +192,7 @@ class Test(TestCase):
         self.assertIn('\n#' + '.' * 43 + '\n', out)
 
     def test_main_missing_image_is_not_sent_as_text(self):
-        for name in ('missing.gif', 'missing.tiff'):
+        for name in ('missing.gif', 'missing.tiff', ':missing.gif:'):
             with patch.object(sys, 'argv', ['badge', name]), \
                     patch.object(lednamebadge.LedNameBadge, 'write') as write:
                 with self.assertRaises(SystemExit) as e:

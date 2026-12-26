@@ -239,6 +239,8 @@ Transparent pixels stay off in both cases.
 prints the list of builtin icon names, including :happy: :happy2: :heart: :HEART: :heart2: :HEART2: :fablab: :bicycle: :
 bicycle_r: :owncloud: ::
 
+Literal colons in text (such as clock strings like `"23:18:35"` or timestamps) pass through cleanly as literal text unless matching a valid icon or preloaded image. Colons can also be explicitly escaped using `::`.
+
     python ./led-badge-11x44.py --help
 
 lists all write methods. Does not write anything to the device.
@@ -361,6 +363,12 @@ the animation mode (5) and the speed closest to the average timing of the GIF ar
 
 See the gfx/starfield folder for examples. An animation of N frames is provided as an image N*48 pixels wide,
 for both 48 and 44 pixel wide devices.
+
+#### Tetris
+
+Contributed animation gfx/tetris.png was created as animated GIF in <https://www.piskelapp.com> and converted to compatible PNG using ffmpeg `tile` filter. (Original GIF and transformation commands were lost to time.)
+
+![Tetris on the badge](photos/tetris-on-badge.gif)
 
 ## Usage as module
 

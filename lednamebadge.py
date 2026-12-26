@@ -375,8 +375,13 @@ class SimpleTextAndIcons:
             if ch in SimpleTextAndIcons.bitmap_builtin:
                 return SimpleTextAndIcons.bitmap_builtin[ch][:2]
 
-            self.bitmaps_preloaded_unused = False
-            return self.bitmap_preloaded[ord(ch)]
+            if 0 < ord(ch) < len(self.bitmap_preloaded):
+                self.bitmaps_preloaded_unused = False
+                return self.bitmap_preloaded[ord(ch)]
+
+            raise IndexError(
+                "no preloaded image #%d; escape colons as '::' if you meant literal text" % ord(ch)
+            )
 
         o = SimpleTextAndIcons.char_offsets[ch]
         return SimpleTextAndIcons.font_11x44[o:o + 11], 1
@@ -389,20 +394,41 @@ class SimpleTextAndIcons:
           ":happy:" is replaced with a reference to a builtin smiley glyph
           ":heart:" is replaced with a reference to a builtin heart glyph
           ":gfx/logo.png:" preloads the file gfx/logo.png and is replaced the corresponding control char.
+          Numeric references :N: only substitute when an image N is actually preloaded.
+          Other text between colons (e.g. clock strings like "23:18:35") passes through as literal text.
         """
 
         def replace_symbolic(m):
             name = m.group(1)
             if name == '':
                 return ':'
-            if re.match('^[0-9]*$', name):  # py3 name.isdecimal()
-                return chr(int(name))
+            if name in SimpleTextAndIcons.bitmap_named:
+                return SimpleTextAndIcons.bitmap_named[name][2]
+            if re.match('^[0-9]+$', name):  # py3 name.isdecimal()
+                idx = int(name)
+                if 0 < idx < len(self.bitmap_preloaded):
+                    return chr(idx)
+                return m.group(0)
             if '.' in name:
-                self.bitmap_preloaded.append(SimpleTextAndIcons.bitmap_img(name, self.invert))
-                return chr(len(self.bitmap_preloaded) - 1)
-            return SimpleTextAndIcons.bitmap_named[name][2]
+                if SimpleTextAndIcons._is_image_file(name):
+                    self.bitmap_preloaded.append(SimpleTextAndIcons.bitmap_img(name, self.invert))
+                    return chr(len(self.bitmap_preloaded) - 1)
+                return m.group(0)
+            return m.group(0)
 
-        text = re.sub(r':([^:]*):', replace_symbolic, text)
+        # A colon that does not start a replacement is literal text. The next one may start a replacement, though.
+        pattern = re.compile(r':([^:]*):')
+        result, pos = '', 0
+        while pos < len(text):
+            m = pattern.match(text, pos)
+            replacement = replace_symbolic(m) if m else None
+            if m and replacement != m.group(0):
+                result += replacement
+                pos = m.end()
+            else:
+                result += text[pos]
+                pos += 1
+        text = result
         buf = array('B')
         cols = 0
         for c in text:
@@ -624,6 +650,9 @@ class SimpleTextAndIcons:
         """If arg is nothing but an animated image file, we load all of its frames, see animation().
             If arg is a valid and existing path name, we load it as an image.
             Otherwise, we take it as a string (with ":"-notation, see bitmap_text()).
+            Note: Literal colons in text (such as clock strings "23:18:35") pass
+            through unchanged unless matching a valid icon or preloaded image.
+            Colons can also be explicitly escaped as "::".
         """
         animation = self.animation(arg)
         if animation:
@@ -1377,8 +1406,9 @@ def main():
     default_speeds = []
     default_modes = []
     for msg_arg in args.message:
-        if SimpleTextAndIcons.image_file_pattern.match(msg_arg) and not os.path.exists(msg_arg):
-            sys.exit("%s: file not found" % msg_arg)
+        file = re.sub(r'^:([^:]*):$', r'\1', msg_arg)
+        if SimpleTextAndIcons.image_file_pattern.match(file) and not os.path.exists(file):
+            sys.exit("%s: file not found" % file)
         animation = creator.animation(msg_arg)
         if animation:
             msg_bitmaps.append(animation[:2])
