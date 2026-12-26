@@ -40,7 +40,7 @@ class Test(TestCase):
         return name
 
     def test_frame_width_48(self):
-        buf, cols, speed = testee().animation(self.gif(3, duration=133))
+        buf, cols, speed = testee(48).animation(self.gif(3, duration=133))
         self.assertEqual(18, cols)
         self.assertEqual({(0, 0), (49, 0), (98, 0)}, lit((buf, cols)))
         self.assertEqual(7, speed)
@@ -68,9 +68,9 @@ class Test(TestCase):
         return name
 
     def test_too_many_frames(self):
-        self.assertEqual(738, testee().animation(self.many(123))[1])
+        self.assertEqual(738, testee(48).animation(self.many(123))[1])
         with self.assertRaises(SystemExit):
-            testee().animation(self.many(124))
+            testee(48).animation(self.many(124))
 
     def test_colon_notation(self):
         name = self.gif(2)
@@ -82,7 +82,7 @@ class Test(TestCase):
     def test_scaled_up_export(self):
         """e.g. exported from a pixel editor with factor 10"""
         self.assertEqual({(0, 0), (49, 0)},
-                         lit(testee().bitmap(self.gif(2, size=(440, 110), dot=(10, 10)))))
+                         lit(testee(48).bitmap(self.gif(2, size=(440, 110), dot=(10, 10)))))
 
     def test_48_wide_frames_are_cropped_to_44(self):
         name = self.path('wide.gif')
@@ -95,11 +95,11 @@ class Test(TestCase):
         self.assertEqual({(0, 5), (44 + 43, 5)}, lit(testee(44).bitmap(name)))
 
     def test_small_frames_are_centered(self):
-        self.assertEqual({(17, 1), (48 + 18, 1)}, lit(testee().bitmap(self.gif(2, size=(10, 8)))))
+        self.assertEqual({(17, 1), (48 + 18, 1)}, lit(testee(48).bitmap(self.gif(2, size=(10, 8)))))
 
     def test_invert(self):
         name = self.gif(2, fg=(0, 0, 0), bg=(255, 255, 255))
-        self.assertEqual({(0, 0), (49, 0)}, lit(testee(invert=True).bitmap(name)))
+        self.assertEqual({(0, 0), (49, 0)}, lit(testee(48, invert=True).bitmap(name)))
 
     def test_transparent_is_always_off(self):
         im = Image.new('RGBA', (16, 11), (255, 255, 255, 0))
@@ -141,8 +141,14 @@ class Test(TestCase):
         return written, out.getvalue()
 
     def test_main_defaults_per_message(self):
-        (buf,), _ = self.run_main('-w', '44', 'Hi', self.gif(2))
+        (buf,), _ = self.run_main('Hi', self.gif(2))
         self.assertEqual([0x30, 0x75], list(buf[8:10]))  # speed 4 mode 0, speed 8 mode 5
+
+    def test_main_default_frame_width(self):
+        name = self.gif(2)
+        for args, cols in (([], 11), (['-t', '12x48'], 12), (['-w', '48'], 12)):
+            (buf,), _ = self.run_main(*(args + [name]))
+            self.assertEqual(cols, buf[17])
 
     def test_main_explicit_values_win(self):
         (buf,), _ = self.run_main('-m', '4', '-s', '1', self.gif(2))
@@ -152,7 +158,7 @@ class Test(TestCase):
         written, out = self.run_main('--preview', self.gif(2))
         self.assertEqual([], written)
         self.assertIn('mode 5', out)
-        self.assertIn('\n#' + '.' * 47 + '\n', out)
+        self.assertIn('\n#' + '.' * 43 + '\n', out)
 
     def test_main_missing_image_is_not_sent_as_text(self):
         with patch.object(sys, 'argv', ['badge', 'missing.gif']), \

@@ -297,8 +297,8 @@ options:
                         an animated image. See '--mode-help' for more details.
   -w, --frame-width {44,48}
                         Pixel columns per frame, when uploading an animated
-                        image: (default) 48 for the original firmware, 44 for
-                        the open-source badgemagic-firmware.
+                        image. Default is 44, or 48 for type 12x48. Try the
+                        other value, if the animation moves sideways.
   -i, --invert          Light the dark pixels of image files instead of the
                         bright ones. Transparent pixels stay off.
   -P, --preview         Print the messages as text and exit. Does not write
@@ -349,10 +349,10 @@ the animation mode (5) and the speed closest to the average timing of the GIF ar
 
 - Draw frames of 44x11 pixels for best results. Larger frames are scaled down, smaller ones are centered.
 - The GIF has to be the whole message. Combined with text, only its first frame is shown.
-- The number of pixel columns per frame depends on the firmware of the device. The default is 48. For the open-source
-  [badgemagic-firmware](https://github.com/fossasia/badgemagic-firmware), use `--frame-width 44` (or `-w 44`).
-  If the animation moves sideways from frame to frame, try the other value.
-- The maximum is 123 frames with a frame width of 48, and 134 frames with a frame width of 44.
+- Frames are stored 44 pixel columns wide, as the open-source
+  [badgemagic-firmware](https://github.com/fossasia/badgemagic-firmware) expects it (48 for type 12x48).
+  Other firmware may need 48 columns: if the animation moves sideways from frame to frame, try `-w 48`.
+- The maximum is 134 frames with a frame width of 44, and 123 frames with a frame width of 48.
 - With a frame width of 44 and an odd number of frames, the animation is stored twice. Otherwise, the device would show
   an additional, nearly empty frame. If there is no space for that, the last frame is stored twice instead.
 

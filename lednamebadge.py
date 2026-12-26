@@ -337,7 +337,7 @@ class SimpleTextAndIcons:
     # MPO files of some phone cameras, have additional pictures that are not meant as an animation.)
     animation_formats = ('GIF', 'PNG', 'WEBP')
 
-    def __init__(self, frame_width=48, invert=False):
+    def __init__(self, frame_width=44, invert=False):
         """frame_width is the number of pixel columns the firmware shows per animation frame. It is only used for
             images with more than one frame.
             invert lights the dark pixels of image files instead of the bright ones.
@@ -1297,8 +1297,8 @@ def main():
                         help="Brightness for the display in percent: 25, 50, 75, or 100.")
     parser.add_argument('-m', '--mode', default=None,
                         help="Up to 8 mode values: Scroll-left(0) -right(1) -up(2) -down(3); still-centered(4); animation(5); drop-down(6); curtain(7); laser(8); Default is 0, or 5 for an animated image. See '--mode-help' for more details.")
-    parser.add_argument('-w', '--frame-width', type=int, choices=(44, 48), default=48,
-                        help="Pixel columns per frame, when uploading an animated image: (default) 48 for the original firmware, 44 for the open-source badgemagic-firmware.")
+    parser.add_argument('-w', '--frame-width', type=int, choices=(44, 48), default=None,
+                        help="Pixel columns per frame, when uploading an animated image. Default is 44, or 48 for type 12x48. Try the other value, if the animation moves sideways.")
     parser.add_argument('-i', '--invert', action='store_true',
                         help="Light the dark pixels of image files instead of the bright ones. Transparent pixels stay off.")
     parser.add_argument('-P', '--preview', action='store_true',
@@ -1327,7 +1327,7 @@ def main():
      Animated GIFs can be given directly. They are scaled down if needed and
      converted to such an image, and mode and speed are set automatically:
       sudo %s :animation.gif:
-     The open-source badgemagic-firmware needs -w 44 for that.
+     If the animation moves sideways from frame to frame, try -w 48.
      Speeds [1..8] result in ca. [1.2 1.3 2.0 2.4 2.8 4.5 7.5 15] fps.
     
      Example of a slowly beating heart:
@@ -1344,6 +1344,9 @@ def main():
     """ % (sys.argv[0], sys.argv[0]))
     args = parser.parse_args()
 
+    is_12x48 = '12' in args.type or '12' in sys.argv[0]
+    if not args.frame_width:
+        args.frame_width = 48 if is_12x48 else 44
     creator = SimpleTextAndIcons(args.frame_width, args.invert)
 
     if args.preload:
@@ -1382,7 +1385,7 @@ def main():
         print("\nPreview only, nothing was written to the device.")
         sys.exit(0)
 
-    if '12' in args.type or '12' in sys.argv[0]:
+    if is_12x48:
         print("Type: 12x48")
         for msg_bitmap in msg_bitmaps:
             # trivial hack to support 12x48 badges:
