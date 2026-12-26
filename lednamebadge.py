@@ -334,8 +334,8 @@ class SimpleTextAndIcons:
     # MPO files of some phone cameras, have additional pictures that are not meant as an animation.)
     animation_formats = ('GIF', 'PNG', 'WEBP')
 
-    # Files with these endings are never taken as text
-    image_file_pattern = re.compile(r'^[^:]+\.(gif|png|jpe?g|webp|bmp|tiff?)$', re.IGNORECASE)
+    # Files with these endings are never taken as text. Windows paths may begin with a drive.
+    image_file_pattern = re.compile(r'^([a-z]:[\\/])?[^:]+\.(gif|png|jpe?g|webp|bmp|tiff?)$', re.IGNORECASE)
 
     def __init__(self, frame_width=44, invert=False, is_12x48=False):
         """frame_width is the number of pixel columns the firmware shows per animation frame. It is only used for
@@ -599,6 +599,8 @@ class SimpleTextAndIcons:
         x = (width - size[0]) // 2 if size[0] > width else max(0, (min(width, self.display_width) - size[0]) // 2)
         position = (x, (11 - size[1]) // 2)
         max_frames = self.max_byte_columns * 8 // width
+        if width % 8:
+            max_frames -= max_frames % 2  # Only an even number of frames is stored, see below
         if im.n_frames > max_frames:
             sys.exit("%s: at most %d frames fit on the device. Seen %d" % (file, max_frames, im.n_frames))
 
@@ -606,6 +608,7 @@ class SimpleTextAndIcons:
         duration = 0
         for i in range(im.n_frames):
             im.seek(i)
+            im.load()  # WebP files only have their duration after loading
             frame_duration = im.info.get('duration', 0)
             # Like web browsers do: files without a usable timing run at 10 fps
             duration += frame_duration if frame_duration > 10 else 100

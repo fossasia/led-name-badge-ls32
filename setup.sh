@@ -32,8 +32,13 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger
 
 # An existing command is only replaced, if it is a link to a copy of this tool.
-if [ -e "$link" ] && { [ ! -L "$link" ] || [ ! -e "$(dirname "$(readlink -f "$link")")/lednamebadge.py" ]; }; then
-    echo "$link already exists and is something else, leaving it unchanged. Use $dir/badge instead."
+is_ours() {
+    target=$(readlink -f "$link") && [ -e "$target" ] &&
+        [ "$(basename "$target")" = badge ] && [ -e "$(dirname "$target")/lednamebadge.py" ]
+}
+if { [ -e "$link" ] || [ -L "$link" ]; } && ! { [ -L "$link" ] && is_ours; }; then
+    echo "$link already exists and does not belong to this tool, leaving it unchanged."
+    echo "Use $dir/badge instead. Or, if you moved this folder: sudo rm $link, and run this script again."
 else
     sudo mkdir -p /usr/local/bin
     sudo ln -sfn "$dir/badge" "$link"

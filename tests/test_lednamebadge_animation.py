@@ -94,6 +94,27 @@ class Test(TestCase):
         with self.assertRaises(SystemExit):
             creator.animation(self.many(113))
 
+    def test_12x48_with_44_columns_reserves_the_padding_frame(self):
+        creator = testee(44, is_12x48=True)
+        self.assertLessEqual(creator.animation(self.many(121))[1] * 12 + 64, 8192)
+        with self.assertRaises(SystemExit):
+            creator.animation(self.many(123))
+
+    def test_webp_timing(self):
+        name = self.path('test.webp')
+        frames = [Image.new('RGB', (44, 11), color) for color in ((0, 0, 0), (255, 255, 255))]
+        try:
+            frames[0].save(name, save_all=True, append_images=frames[1:], duration=500, lossless=True)
+        except (KeyError, OSError):
+            self.skipTest('Pillow without WebP support')
+        self.assertEqual(5, testee().animation(name)[2])
+
+    def test_image_file_names(self):
+        for name in ('a.gif', 'dir/a.PNG', 'C:\\art\\a.png', 'c:/a.tif'):
+            self.assertTrue(testee.image_file_pattern.match(name), name)
+        for name in ('a.txt', 'gif', 'Note: a.gif', '12:30.png'):
+            self.assertFalse(testee.image_file_pattern.match(name), name)
+
     def test_existing_file_that_is_no_image_is_text(self):
         old = os.getcwd()
         self.addCleanup(os.chdir, old)
