@@ -248,6 +248,8 @@ prints the pixels as text. Does not write anything to the device, and does not n
 lights the dark pixels of an image instead of the bright ones. Use it for dark drawings on a light background.
 Transparent pixels stay off in both cases.
 
+Characters without a bitmap, such as emojis, are left out, and the tool tells you which ones.
+
     python ./led-badge-11x44.py --list-names
 
 prints the list of builtin icon names, including :happy: :happy2: :heart: :HEART: :heart2: :HEART2: :fablab: :bicycle: :

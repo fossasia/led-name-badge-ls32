@@ -91,10 +91,12 @@
 
 
 import argparse
+import difflib
 import os
 import re
 import sys
 import time
+import unicodedata
 from array import array
 from datetime import datetime
 
@@ -386,6 +388,61 @@ class SimpleTextAndIcons:
         o = SimpleTextAndIcons.char_offsets[ch]
         return SimpleTextAndIcons.font_11x44[o:o + 11], 1
 
+    # Icons to suggest for unsupported characters with these words in their unicode name
+    icon_suggestions = (('HEART', ':HEART:'), ('SMIL', ':happy:'), ('GRINNING', ':happy:'), ('BICYCL', ':bicycle:'))
+
+    @staticmethod
+    def _print_text(text):
+        """Prints text with any characters, even if the terminal does not support them."""
+        encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+        print(text.encode(encoding, 'backslashreplace').decode(encoding))
+
+    def _is_supported_char(self, ch):
+        if ord(ch) < 32:
+            return ch in SimpleTextAndIcons.bitmap_builtin or 0 < ord(ch) < len(self.bitmap_preloaded)
+        return ch in SimpleTextAndIcons.char_offsets
+
+    def _remove_unsupported(self, text):
+        """Returns the text without the characters we have no bitmap for, and prints which ones are left out.
+            Unsupported white space, like line breaks, is replaced by a space.
+        """
+        text = unicodedata.normalize('NFC', text)
+        result = ''
+        left_out = []
+        for ch in text:
+            if self._is_supported_char(ch):
+                result += ch
+            elif ch.isspace():
+                result += ' '
+            elif ch not in left_out:
+                left_out.append(ch)
+
+        # Emojis may be followed by invisible characters or skin tones, which do not need to be mentioned
+        visible = [ch for ch in left_out if unicodedata.category(ch) not in ('Cc', 'Cf', 'Mn', 'Sk')]
+        if visible:
+            names = [(ch, unicodedata.name(ch, 'U+%04X' % ord(ch))) for ch in visible]
+            SimpleTextAndIcons._print_text("These characters are not supported and are left out: " +
+                                           ', '.join('%s (%s)' % (ch, name.lower()) if len(names) <= 3 else ch
+                                                     for ch, name in names))
+            icons = [icon for word, icon in SimpleTextAndIcons.icon_suggestions if any(word in n for _, n in names)]
+            for icon in sorted(set(icons)):
+                print("  You can use the icon %s instead." % icon)
+        return result
+
+    @staticmethod
+    def _print_icon_hint(name):
+        """Prints a hint, if name (the text between two colons) looks like a mistyped icon or a missing image."""
+        if SimpleTextAndIcons.image_file_pattern.match(name):
+            SimpleTextAndIcons._print_text("':%s:' is shown as text, because there is no such image file." % name)
+        elif re.match(r'^[A-Za-z]\w*$', name):
+            icons = {}
+            for icon in SimpleTextAndIcons.bitmap_named:
+                icons.setdefault(icon.lower(), []).append(':%s:' % icon)
+            similar = difflib.get_close_matches(name.lower(), sorted(icons), 1)
+            hint = "Did you mean %s?" % ' or '.join(i for s in similar for i in icons[s]) if similar \
+                else "Option -l lists all icons."
+            SimpleTextAndIcons._print_text("':%s:' is shown as text, because there is no such icon. %s" % (name, hint))
+
     def bitmap_text(self, text):
         """Returns a tuple of (buffer, length_in_byte_columns_aka_chars)
           We preprocess the text string for substitution patterns
@@ -396,6 +453,7 @@ class SimpleTextAndIcons:
           ":gfx/logo.png:" preloads the file gfx/logo.png and is replaced the corresponding control char.
           Numeric references :N: only substitute when an image N is actually preloaded.
           Other text between colons (e.g. clock strings like "23:18:35") passes through as literal text.
+          Unsupported characters are left out. A message about them is printed.
         """
 
         def replace_symbolic(m):
@@ -426,9 +484,11 @@ class SimpleTextAndIcons:
                 result += replacement
                 pos = m.end()
             else:
+                if m:
+                    SimpleTextAndIcons._print_icon_hint(m.group(1))
                 result += text[pos]
                 pos += 1
-        text = result
+        text = self._remove_unsupported(result)
         buf = array('B')
         cols = 0
         for c in text:
@@ -1466,7 +1526,11 @@ def main():
             default_speeds.append(animation[2])
             default_modes.append(5)
         else:
-            msg_bitmaps.append(creator.bitmap(msg_arg))
+            msg_bitmap = creator.bitmap(msg_arg)
+            if msg_arg and not msg_bitmap[1]:
+                sys.exit("There is nothing left to show in message %d. Nothing was written to the device."
+                         % (len(msg_bitmaps) + 1))
+            msg_bitmaps.append(msg_bitmap)
             default_speeds.append(4)
             default_modes.append(0)
 
