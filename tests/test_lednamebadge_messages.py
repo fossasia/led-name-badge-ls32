@@ -37,6 +37,23 @@ class Test(TestCase):
 
     def test_invisible_characters_are_not_mentioned(self):
         self.check(u'a\u200db\ufe0f', 'ab')
+        out = self.bitmap(u'\U0001f44d\U0001f3fd')[1]
+        self.assertIn('(thumbs up sign)\n', out)
+
+    def test_accents_are_mentioned(self):
+        self.check(u'a\u00b4', 'a', u'\u00b4 (acute accent)')
+        self.check(u'x\u0301', 'x', '(combining acute accent)')
+
+    def test_control_characters_are_not_sent_to_the_terminal(self):
+        out = self.bitmap(':\x1b[2J.png:')[1]
+        self.assertNotIn('\x1b', out)
+        self.assertIn('\\x1b[2J.png', out)
+
+    def test_empty_message_is_still_possible(self):
+        with patch.object(sys, 'argv', ['badge', 'a', '']), patch('sys.stdout', new_callable=StringIO), \
+                patch.object(lednamebadge.LedNameBadge, 'write') as write:
+            lednamebadge.main()
+        write.assert_called_once()
 
     def test_white_space(self):
         self.check(u'a\nb\tc\u00a0d', 'a b c d')

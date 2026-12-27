@@ -391,9 +391,15 @@ class SimpleTextAndIcons:
     # Icons to suggest for unsupported characters with these words in their unicode name
     icon_suggestions = (('HEART', ':HEART:'), ('SMIL', ':happy:'), ('GRINNING', ':happy:'), ('BICYCL', ':bicycle:'))
 
+    # Emojis may contain these: variation selectors and skin tones
+    emoji_modifiers = re.compile(u'[\ufe00-\ufe0f\U0001f3fb-\U0001f3ff]')
+
     @staticmethod
     def _print_text(text):
-        """Prints text with any characters, even if the terminal does not support them."""
+        """Prints text with any characters, even if the terminal does not support them. Control characters are escaped,
+            because the terminal could take them as commands.
+        """
+        text = ''.join('\\x%02x' % ord(ch) if unicodedata.category(ch) == 'Cc' else ch for ch in text)
         encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
         print(text.encode(encoding, 'backslashreplace').decode(encoding))
 
@@ -409,16 +415,19 @@ class SimpleTextAndIcons:
         text = unicodedata.normalize('NFC', text)
         result = ''
         left_out = []
+        seen = set()
         for ch in text:
             if self._is_supported_char(ch):
                 result += ch
             elif ch.isspace():
                 result += ' '
-            elif ch not in left_out:
+            elif ch not in seen:
+                seen.add(ch)
                 left_out.append(ch)
 
-        # Emojis may be followed by invisible characters or skin tones, which do not need to be mentioned
-        visible = [ch for ch in left_out if unicodedata.category(ch) not in ('Cc', 'Cf', 'Mn', 'Sk')]
+        # Invisible characters do not need to be mentioned
+        visible = [ch for ch in left_out if unicodedata.category(ch) not in ('Cc', 'Cf')
+                   and not SimpleTextAndIcons.emoji_modifiers.match(ch)]
         if visible:
             names = [(ch, unicodedata.name(ch, 'U+%04X' % ord(ch))) for ch in visible]
             SimpleTextAndIcons._print_text("These characters are not supported and are left out: " +
