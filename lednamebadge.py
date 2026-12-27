@@ -927,6 +927,9 @@ class WriteUsbHidApi(WriteMethod):
             import pyhidapi
             _module_name = 'pyhidapi'
         except ImportError:
+            # Only on macOS. Other systems keep using libusb, if pyhidapi is missing.
+            if not sys.platform.startswith('darwin'):
+                raise
             pyhidapi = _hidapi_compat()
             _module_name = 'hidapi'
         pyhidapi.hid_init()

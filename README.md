@@ -73,7 +73,7 @@ of `python` / `pip`.
     sudo apt install python3-venv
     python -m venv ledtag
     source ledtag/bin/activate
-    pip install pyhidapi pyusb pillow
+    pip install pyusb pillow
     # this should now work:
     # python led-badge-11x44.py -m 6 -s 8 "Hello" "World!"
 

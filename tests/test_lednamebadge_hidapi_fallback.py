@@ -25,3 +25,16 @@ class Test(TestCase):
         self.assertEqual([bytes([0]) + bytes(range(64)), bytes([0]) + bytes(range(64, 128))],
                          [c.args[0] for c in dev.write.call_args_list])
         dev.close.assert_called_once_with()
+
+    @patch('sys.platform', new='linux')
+    def test_hidapi_package_is_not_used_on_linux(self):
+        hid = MagicMock()
+        modules = {'pyhidapi': None, 'hid': hid, 'usb': None, 'usb.core': None, 'usb.util': None}
+        sys.modules.pop('lednamebadge', None)
+        with patch.dict('sys.modules', modules), patch('sys.stdout', new_callable=StringIO) as out:
+            import lednamebadge
+            self.assertFalse(lednamebadge.WriteUsbHidApi().is_ready())
+        sys.modules.pop('lednamebadge', None)
+
+        self.assertNotIn('hidapi detected', out.getvalue())
+        hid.enumerate.assert_not_called()
