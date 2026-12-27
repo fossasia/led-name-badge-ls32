@@ -903,16 +903,33 @@ def _hidapi_compat():
     import hid
     from types import SimpleNamespace
 
+    def printable(text):
+        # The names come from the device, so don't let them send control characters to the terminal.
+        return ''.join(c if c.isprintable() else '?' for c in text or '')
+
+    def hid_enumerate(vid=0, pid=0):
+        return [SimpleNamespace(path=d['path'], interface_number=d['interface_number'],
+                                manufacturer_string=printable(d['manufacturer_string']),
+                                product_string=printable(d['product_string']))
+                for d in hid.enumerate(vid, pid)]
+
     def hid_open_path(path):
         dev = hid.device()
         dev.open_path(path)
         return dev
 
+    def hid_write(dev, data):
+        # hidapi reports errors by the return value only: -1, or else the number of bytes written.
+        written = dev.write(bytes(data))
+        if written != len(data):
+            raise OSError("Writing to the badge failed (%s of %d bytes): %s" % (written, len(data), dev.error()))
+        return written
+
     return SimpleNamespace(
         hid_init=lambda: None,
-        hid_enumerate=lambda vid=0, pid=0: [SimpleNamespace(**d) for d in hid.enumerate(vid, pid)],
+        hid_enumerate=hid_enumerate,
         hid_open_path=hid_open_path,
-        hid_write=lambda dev, data: dev.write(bytes(data)),
+        hid_write=hid_write,
         hid_close=lambda dev: dev.close(),
     )
 
@@ -922,10 +939,10 @@ class WriteUsbHidApi(WriteMethod):
     used by libhidapi.
     """
     _module_loaded = False
+    _module_name = 'pyhidapi'
     try:
         try:
             import pyhidapi
-            _module_name = 'pyhidapi'
         except ImportError:
             # Only on macOS. Other systems keep using libusb, if pyhidapi is missing.
             if not sys.platform.startswith('darwin'):
@@ -948,7 +965,7 @@ class WriteUsbHidApi(WriteMethod):
         return 'hidapi'
 
     def get_description(self):
-        return 'Program a device connected via USB using the pyhidapi package and libhidapi.'
+        return 'Program a device connected via USB using the %s package and libhidapi.' % (WriteUsbHidApi._module_name,)
 
     def _open(self, device_id):
         self.description = self.devices[device_id][0]
