@@ -44,6 +44,7 @@ class AbstractWriteMethodTest(TestCase):
     def do_import_patch(self, pyusb_available, pyhidapi_available, device_available):
         patch_obj = patch.dict('sys.modules', {
             'pyhidapi':          self.create_hid_mock(device_available) if pyhidapi_available else None,
+            'hid':               None,
             'usb':               self.create_usb_mock(device_available) if pyusb_available else None,
             'usb.core':          MagicMock() if pyusb_available else None,
             'usb.core.USBError': USBError if pyusb_available else None,

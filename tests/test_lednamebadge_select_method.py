@@ -143,6 +143,13 @@ class Test(abstract_write_method_test.AbstractWriteMethodTest):
         self.assertIn('please use method', output)
         self.assertIsNone(method)
 
+    @patch('sys.platform', new='darwin')
+    def test_macos_no_module(self):
+        method, output = self.call_find(False, False, False, 'auto', 'auto')
+        self.assertIn('pip install hidapi', output)
+        self.assertNotIn('pyhidapi', output)
+        self.assertIsNone(method)
+
     @patch('sys.version_info', new=[2])
     def test_python2_negative(self):
         method, output = self.call_find(True, True, True, 'hidapi', 'auto')

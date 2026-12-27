@@ -897,16 +897,41 @@ class WriteLibUsb(WriteMethod):
             self.endpoint.write(buf[i * 64:i * 64 + 64])
 
 
+def _hidapi_compat():
+    """Provide the pyhidapi functions used here on top of the module 'hid' from the maintained package 'hidapi',
+    because pyhidapi is no longer available on PyPI."""
+    import hid
+    from types import SimpleNamespace
+
+    def hid_open_path(path):
+        dev = hid.device()
+        dev.open_path(path)
+        return dev
+
+    return SimpleNamespace(
+        hid_init=lambda: None,
+        hid_enumerate=lambda vid=0, pid=0: [SimpleNamespace(**d) for d in hid.enumerate(vid, pid)],
+        hid_open_path=hid_open_path,
+        hid_write=lambda dev, data: dev.write(bytes(data)),
+        hid_close=lambda dev: dev.close(),
+    )
+
+
 class WriteUsbHidApi(WriteMethod):
     """Write to a device connected to USB using pyhidapi and libhidapi. The device ids are simply the device paths as
     used by libhidapi.
     """
     _module_loaded = False
     try:
-        import pyhidapi
+        try:
+            import pyhidapi
+            _module_name = 'pyhidapi'
+        except ImportError:
+            pyhidapi = _hidapi_compat()
+            _module_name = 'hidapi'
         pyhidapi.hid_init()
         _module_loaded = True
-        print("Module pyhidapi detected")
+        print("Module %s detected" % (_module_name,))
     except:
         pass
 
@@ -1286,14 +1311,17 @@ class LedNameBadge:
     @staticmethod
     def _print_hidapi_install_hints(name):
         print("The method %s is not possible to be used:" % (name,))
+        if sys.platform.startswith('darwin'):
+            print("The module 'hid' could not be loaded.")
+            print("* Have you installed the corresponding python package 'hidapi'? Try:")
+            print("  $ pip install hidapi")
+            print("  (If you use a virtual environment, activate it first. See README.md.)")
+            return
         print("The module 'pyhidapi' could not be loaded.")
         print("* Have you installed the corresponding python package 'pyhidapi'? Try:")
         print("  $ pip install pyhidapi")
         LedNameBadge._print_common_install_hints('pyhidapi', 'python3-hidapi')
-        if sys.platform.startswith('darwin'):
-            print("* Have you installed the library itself? Try:")
-            print("  $ brew install hidapi")
-        elif sys.platform.startswith('linux'):
+        if sys.platform.startswith('linux'):
             print("* Is the library itself installed? Try the following")
             print("  (or similar, suitable for your distro; the exact command and package name might be different):")
             print("  $ sudo apt-get install libhidapi-hidraw0")

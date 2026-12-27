@@ -98,14 +98,28 @@ library to the needed place, e.g.
 
 ### Required dependencies on Mac Systems
 
-On some systems (esp. those with Python 2 *and* 3 installed), you have to
-address Python 3 explicitly by using the command `pip3` instead of `pip`.
+Install Apple's command line tools, which contain `git` and `python3`. Skip this
+if you already have both:
 
-    sudo easy_install pip
-    pip install pyhidapi
-    pip install pillow
-    ruby -e "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/master/install)" < /dev/null 2> /dev/null
-    brew install hidapi
+    xcode-select --install
+
+Then, once, to install (Homebrew and `sudo` are not needed):
+
+    git clone https://github.com/fossasia/led-name-badge-ls32 badge
+    cd badge
+    python3 -m venv ledtag
+    source ledtag/bin/activate
+    pip install hidapi pillow
+
+Connect the badge and send something:
+
+    ./badge Hello
+
+In a new Terminal window, go to the `badge` folder and activate the environment again first:
+
+    cd badge
+    source ledtag/bin/activate
+    ./badge my-art.gif
 
 ### Required dependencies on Windows 7/10
 
