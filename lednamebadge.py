@@ -1173,6 +1173,8 @@ class LedNameBadge:
             raise TypeError("Please give a list or tuple with at least one number: " + str(lengths))
         if lengths_sum > (8192 - len(LedNameBadge._protocol_header_template)) / 11 + 1:
             raise ValueError("The given lengths seem to be far too high: " + str(lengths))
+        if len(lengths) > 8:
+            raise ValueError("The header has room for 8 messages, not %d" % len(lengths))
 
         ants = LedNameBadge._prepare_iterable(ants, 0, 1)
         blinks = LedNameBadge._prepare_iterable(blinks, 0, 1)
@@ -1512,6 +1514,9 @@ def main():
      (No "rotation" or "smoothing"(?) effect can be expected, though)
     """ % (sys.argv[0], sys.argv[0]))
     args = parser.parse_args()
+    if len(args.message) > 8:
+        sys.exit("The badge holds up to 8 messages, but %d were given. Nothing was written to the device."
+                 % len(args.message))
 
     is_12x48 = '12' in args.type or '12' in sys.argv[0]
     if not args.frame_width:

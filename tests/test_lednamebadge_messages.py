@@ -84,3 +84,25 @@ class Test(TestCase):
                 lednamebadge.main()
         self.assertIn('nothing left to show', e.exception.code)
         write.assert_not_called()
+
+    def test_main_rejects_more_than_8_messages(self):
+        with patch.object(sys, 'argv', ['badge'] + [str(i) for i in range(9)]), \
+                patch('sys.stdout', new_callable=StringIO), \
+                patch.object(lednamebadge.LedNameBadge, 'write') as write:
+            with self.assertRaises(SystemExit) as e:
+                lednamebadge.main()
+        self.assertIn('up to 8 messages', e.exception.code)
+        write.assert_not_called()
+
+    def test_main_accepts_8_messages(self):
+        with patch.object(sys, 'argv', ['badge'] + [str(i) for i in range(8)]), \
+                patch('sys.stdout', new_callable=StringIO), \
+                patch.object(lednamebadge.LedNameBadge, 'write') as write:
+            lednamebadge.main()
+        write.assert_called_once()
+
+    def test_header_has_room_for_8_lengths_only(self):
+        header = lednamebadge.LedNameBadge.header([1] * 8, [4], [0], [0], [0])
+        self.assertEqual([0, 1] * 8, header[16:32])
+        with self.assertRaises(ValueError):
+            lednamebadge.LedNameBadge.header([1] * 9, [4], [0], [0], [0])
