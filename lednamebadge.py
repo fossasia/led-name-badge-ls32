@@ -92,11 +92,14 @@
 
 import argparse
 import difflib
+import errno
 import os
 import re
+import struct
 import sys
 import time
 import unicodedata
+import zlib
 from array import array
 from datetime import datetime
 
@@ -864,6 +867,26 @@ class WriteMethod:
         """
         raise NotImplementedError()
 
+    def get_product(self):
+        """Returns the product name the opened device reports about itself, or None if it is not known.
+        Nothing is sent to the device for that. It tells the firmware apart, see BadgeMovie.
+        """
+        return None
+
+    def write_reports(self, buf):
+        """Write the given data to the opened device as it is, in reports of 64 bytes and without the pauses and the
+        size limit of write(). The length has to be a multiple of 64.
+        Only for firmware that is known to take it, see BadgeMovie. To be implemented in the concrete class, if the
+        write method can also read.
+        """
+        raise NotImplementedError()
+
+    def read_report(self, timeout_ms):
+        """Returns the next report of 64 bytes from the opened device, or None if there is none within the given
+        time. To be implemented in the concrete class together with write_reports().
+        """
+        raise NotImplementedError()
+
 
 class WriteLibUsb(WriteMethod):
     """Write to a device using pyusb and libusb. The device ids consist of the bus number, the device number on that bus
@@ -883,6 +906,7 @@ class WriteLibUsb(WriteMethod):
         self.description = None
         self.dev = None
         self.endpoint = None
+        self.endpoint_in = None
 
     def get_name(self):
         return 'libusb'
@@ -904,6 +928,21 @@ class WriteLibUsb(WriteMethod):
         self.description = None
         self.dev = None
         self.endpoint = None
+        self.endpoint_in = None
+
+    @staticmethod
+    def _ensure_configured(dev):
+        """Select the default configuration unless the device already has one.
+
+        Setting it again is refused with "Resource busy" when another driver
+        holds one of the interfaces, as cdc_acm does on the open firmware.
+        """
+        try:
+            if dev.get_active_configuration() is not None:
+                return
+        except WriteLibUsb.usb.core.USBError:
+            pass
+        dev.set_configuration()
 
     def _get_available_devices(self):
         devs = WriteLibUsb.usb.core.find(idVendor=0x0416, idProduct=0x5020, find_all=True)
@@ -916,7 +955,7 @@ class WriteLibUsb(WriteMethod):
             except:
                 pass
             try:
-                d.set_configuration()
+                WriteLibUsb._ensure_configured(d)
             except WriteLibUsb.usb.core.USBError:
                 # TODO: use all the nice output in _find_write_method(), somehow.
                 print("No read access to device list!")
@@ -953,7 +992,7 @@ class WriteLibUsb(WriteMethod):
             pass
 
         try:
-            self.dev.set_configuration()
+            WriteLibUsb._ensure_configured(self.dev)
         except WriteLibUsb.usb.core.USBError:
             # TODO: use all the nice output in _find_write_method(), somehow.
             print("No write access to device!")
@@ -964,6 +1003,52 @@ class WriteLibUsb(WriteMethod):
         for i in range(int(len(buf) / 64)):
             time.sleep(0.1)
             self.endpoint.write(buf[i * 64:i * 64 + 64])
+
+    def get_product(self):
+        try:
+            return self.dev.product
+        except (ValueError, WriteLibUsb.usb.core.USBError):
+            return None
+
+    def _prepare_reports(self):
+        """Take the device from the kernel driver and find the endpoint to read from. Sends nothing to the badge
+        firmware."""
+        if self.endpoint_in is not None:
+            return
+        try:
+            # win32: NotImplementedError: is_kernel_driver_active
+            if self.dev.is_kernel_driver_active(0):
+                self.dev.detach_kernel_driver(0)
+        except:
+            pass
+        try:
+            WriteLibUsb._ensure_configured(self.dev)
+        except WriteLibUsb.usb.core.USBError:
+            print("No write access to device!")
+            LedNameBadge._print_sudo_hints()
+            sys.exit(1)
+        util = WriteLibUsb.usb.util
+        self.endpoint_in = util.find_descriptor(
+            self.dev.get_active_configuration()[0, 0],
+            custom_match=lambda e: util.endpoint_direction(e.bEndpointAddress) == util.ENDPOINT_IN)
+
+    def write_reports(self, buf):
+        self._prepare_reports()
+        # The badge holds the host back while it is busy storing, so give it time.
+        self.endpoint.write(buf, timeout=10000)
+
+    def read_report(self, timeout_ms):
+        self._prepare_reports()
+        if self.endpoint_in is None:
+            return None
+        try:
+            data = self.endpoint_in.read(64, timeout=max(1, int(timeout_ms)))
+        except WriteLibUsb.usb.core.USBError as e:
+            timeout_error = getattr(WriteLibUsb.usb.core, 'USBTimeoutError', ())
+            if isinstance(e, timeout_error) or e.errno == errno.ETIMEDOUT or 'timed out' in str(e).lower():
+                return None
+            raise
+        return bytes(data) if len(data) else None
 
 
 def _hidapi_compat():
@@ -994,11 +1079,15 @@ def _hidapi_compat():
             raise OSError("Writing to the badge failed (%s of %d bytes): %s" % (written, len(data), dev.error()))
         return written
 
+    def hid_read_timeout(dev, length, milliseconds):
+        return bytes(dev.read(length, milliseconds))
+
     return SimpleNamespace(
         hid_init=lambda: None,
         hid_enumerate=hid_enumerate,
         hid_open_path=hid_open_path,
         hid_write=hid_write,
+        hid_read_timeout=hid_read_timeout,
         hid_close=lambda dev: dev.close(),
     )
 
@@ -1028,6 +1117,7 @@ class WriteUsbHidApi(WriteMethod):
         WriteMethod.__init__(self)
         self.description = None
         self.path = None
+        self.product = None
         self.dev = None
 
     def get_name(self):
@@ -1039,6 +1129,7 @@ class WriteUsbHidApi(WriteMethod):
     def _open(self, device_id):
         self.description = self.devices[device_id][0]
         self.path = self.devices[device_id][1]
+        self.product = self.devices[device_id][2]
         self.dev = WriteUsbHidApi.pyhidapi.hid_open_path(self.path)
         if self.dev:
             print("Hidapi device initialized")
@@ -1058,7 +1149,7 @@ class WriteUsbHidApi(WriteMethod):
         for d in device_infos:
             did = "%s" % (str(d.path.decode('ascii')),)
             descr = "%s - %s (if=%d)" % (d.manufacturer_string, d.product_string, d.interface_number)
-            devices[did] = (descr, d.path)
+            devices[did] = (descr, d.path, d.product_string)
         return devices
 
     def is_ready(self):
@@ -1078,6 +1169,18 @@ class WriteUsbHidApi(WriteMethod):
             # Then, put the 64 payload bytes into the buffer
             sendbuf.extend(buf[i * 64:i * 64 + 64])
             WriteUsbHidApi.pyhidapi.hid_write(self.dev, sendbuf)
+
+    def get_product(self):
+        return self.product
+
+    def write_reports(self, buf):
+        for i in range(0, len(buf), 64):
+            # The first byte is the "report ID", as in _write()
+            WriteUsbHidApi.pyhidapi.hid_write(self.dev, bytes([0]) + bytes(buf[i:i + 64]))
+
+    def read_report(self, timeout_ms):
+        data = WriteUsbHidApi.pyhidapi.hid_read_timeout(self.dev, 64, max(1, int(timeout_ms)))
+        return bytes(data) if data else None
 
 
 class WriteSerial(WriteMethod):
@@ -1441,6 +1544,205 @@ class LedNameBadge:
             print("* Best: add a udev rule like described in README.md.")
 
 
+class BadgeMovie:
+    """A long animation for a badge running the movie firmware (fossasia/badgemagic-firmware built with MOVIE=1).
+    That firmware plays one movie from its program flash and nothing else. Other firmware does not understand
+    this upload, and the original firmware must not get that much data at all. So upload() looks at the name the
+    badge reports before it sends anything.
+    """
+    WIDTH = 44
+    HEIGHT = 11
+    # 44 x 11 bits per frame. The pixel in column x, row y is bit x * 11 + y, least significant bit first.
+    FRAME_BYTES = 61
+    PRODUCT = 'Badge Movie'
+    MAGIC = b'BDGMOVIE'
+    STATUS_MAGIC = b'BDGMSTAT'
+    VERSION = 1
+    FORMAT_RAW = 0
+    # Frame periods in microseconds the firmware plays: 100 frames per second down to one frame in 10 s.
+    PERIOD_MIN = 10000
+    PERIOD_MAX = 10000000
+
+    ST_ACCEPTED, ST_DONE, ST_TOO_LARGE, ST_UNSUPPORTED, ST_CRC_MISMATCH, ST_FLASH_FAILED, ST_TIMEOUT = range(7)
+
+    def __init__(self, payload, period_us):
+        """payload holds the frames as made by pack_frame(), one after the other."""
+        if not payload or len(payload) % BadgeMovie.FRAME_BYTES:
+            raise ValueError("A movie is made of frames of %d bytes each." % (BadgeMovie.FRAME_BYTES,))
+        if not BadgeMovie.PERIOD_MIN <= period_us <= BadgeMovie.PERIOD_MAX:
+            raise ValueError("A movie runs at 0.1 to 100 frames per second. Seen %.3g." % (1e6 / period_us,))
+        self.payload = bytes(payload)
+        self.period_us = int(period_us)
+
+    @property
+    def frame_count(self):
+        return len(self.payload) // BadgeMovie.FRAME_BYTES
+
+    @property
+    def seconds(self):
+        return self.frame_count * self.period_us / 1e6
+
+    @staticmethod
+    def pack_frame(im):
+        """Returns the 61 bytes of one frame. im is a PIL image of 44 x 11. Pixels brighter than half are lit, as
+        with any other image."""
+        rgb = im.convert('RGB').tobytes()
+        frame = bytearray(BadgeMovie.FRAME_BYTES)
+        for y in range(BadgeMovie.HEIGHT):
+            for x in range(BadgeMovie.WIDTH):
+                i = 3 * (y * BadgeMovie.WIDTH + x)
+                if rgb[i] + rgb[i + 1] + rgb[i + 2] > 3 * 127:
+                    n = x * BadgeMovie.HEIGHT + y
+                    frame[n >> 3] |= 1 << (n & 7)
+        return bytes(frame)
+
+    @staticmethod
+    def from_file(file, fps=None, invert=False):
+        """Reads an animated image (GIF, PNG or WEBP) with frames of exactly 44 x 11.
+        Without fps the timing of the file is kept: a frame that stays longer than the shortest one is repeated.
+        With fps every frame of the file is shown once, at that rate.
+        """
+        if not os.path.exists(file):
+            sys.exit("%s: file not found" % (file,))
+        try:
+            im = SimpleTextAndIcons._open_image(file)
+        except IOError as e:
+            sys.exit("%s: cannot read the image: %s" % (file, e))
+        frames = []
+        durations = []
+        try:
+            if im.size != (BadgeMovie.WIDTH, BadgeMovie.HEIGHT):
+                sys.exit("%s: a movie needs frames of exactly %d x %d pixels. Seen %d x %d. See README.md for how "
+                         "to make one from a video."
+                         % (file, BadgeMovie.WIDTH, BadgeMovie.HEIGHT, im.width, im.height))
+            if fps is not None and not 0.1 <= fps <= 100:
+                sys.exit("--movie-fps takes 0.1 to 100 frames per second. Seen %s." % (fps,))
+            for i in range(getattr(im, 'n_frames', 1)):
+                im.seek(i)
+                im.load()  # WebP files only have their duration after loading
+                duration = im.info.get('duration', 0)
+                # Like web browsers do: frames without a usable timing take 100 ms
+                durations.append(duration if duration > 10 else 100)
+                frames.append(BadgeMovie.pack_frame(SimpleTextAndIcons._flatten(im, invert)))
+        finally:
+            im.close()
+
+        if fps is not None:
+            return BadgeMovie(b''.join(frames), round(1e6 / fps))
+
+        shortest = min(durations)
+        if any(d % shortest for d in durations):
+            sys.exit("%s: the frames take %s ms, which is no common frame rate. Give one with --movie-fps."
+                     % (file, ', '.join(str(d) for d in sorted(set(durations)))))
+        if shortest * 1000 > BadgeMovie.PERIOD_MAX:
+            sys.exit("%s: a frame takes %d ms. At most 10 s are possible. Give a rate with --movie-fps."
+                     % (file, shortest))
+        return BadgeMovie(b''.join(f * (d // shortest) for f, d in zip(frames, durations)), shortest * 1000)
+
+    def start_report(self):
+        """The report that announces the movie. The badge stores its first 28 bytes as the header of the movie."""
+        header = BadgeMovie.MAGIC + struct.pack('<BBBBIIII', BadgeMovie.VERSION, BadgeMovie.FORMAT_RAW,
+                                                BadgeMovie.WIDTH, BadgeMovie.HEIGHT, self.period_us,
+                                                self.frame_count, len(self.payload), zlib.crc32(self.payload))
+        return header + bytes(64 - len(header))
+
+    @staticmethod
+    def parse_status(report):
+        """Returns (status, capacity in bytes) of an answer of the badge, or None if the report is none."""
+        if not report or len(report) < 20 or bytes(report[:8]) != BadgeMovie.STATUS_MAGIC:
+            return None
+        return report[8], struct.unpack('<I', bytes(report[12:16]))[0]
+
+    @staticmethod
+    def _read_status(write_method, timeout):
+        """Waits for the next answer of the badge. Returns None if there is none in time."""
+        deadline = time.time() + timeout
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return None
+            status = BadgeMovie.parse_status(write_method.read_report(remaining * 1000))
+            if status:
+                return status
+
+    def describe(self):
+        return "%d frames at %.3g fps, %d:%04.1f, %d bytes" % (
+            self.frame_count, 1e6 / self.period_us, int(self.seconds // 60), self.seconds % 60, len(self.payload))
+
+    def upload(self, method='auto', device_id='auto'):
+        """Store the movie on the badge. Returns when the badge has confirmed it, otherwise the program ends with
+        a message. method and device_id are as for LedNameBadge.write().
+        """
+        write_method = LedNameBadge._find_write_method(method, device_id)
+        if not write_method:
+            sys.exit("No device found. Nothing was written.")
+        try:
+            self._upload(write_method)
+        finally:
+            write_method.close()
+
+    def _upload(self, wm):
+        product = wm.get_product()
+        if product != BadgeMovie.PRODUCT:
+            sys.exit("This badge does not run the movie firmware (it calls itself %r, not %r).\n"
+                     "Nothing was sent to it. A movie needs the movie firmware, see README.md."
+                     % (product, BadgeMovie.PRODUCT))
+
+        try:
+            # An answer to an earlier, interrupted upload may still wait there
+            for _ in range(16):
+                if wm.read_report(50) is None:
+                    break
+            wm.write_reports(self.start_report())
+        except NotImplementedError:
+            sys.exit("Write method '%s' cannot upload movies. Use 'hidapi' or 'libusb'." % (wm.get_name(),))
+
+        answer = BadgeMovie._read_status(wm, 2.0)
+        if answer is None:
+            sys.exit("The badge did not answer. Nothing more was sent, and no movie was written.")
+        status, capacity = answer
+        if status == BadgeMovie.ST_TOO_LARGE:
+            sys.exit("The movie is too long: %d frames, and %d fit on the badge (%.0f s at this frame rate)."
+                     % (self.frame_count, capacity // BadgeMovie.FRAME_BYTES,
+                        capacity // BadgeMovie.FRAME_BYTES * self.period_us / 1e6))
+        if status == BadgeMovie.ST_FLASH_FAILED:
+            sys.exit(BadgeMovie._flash_failed_message())
+        if status != BadgeMovie.ST_ACCEPTED:
+            sys.exit("The badge refused the movie (status %d). Its firmware may be older than this program."
+                     % (status,))
+
+        print("Writing movie: %s" % (self.describe(),))
+        padded = self.payload + bytes(-len(self.payload) % 64)
+        chunk = 64 * 64
+        for offs in range(0, len(padded), chunk):
+            wm.write_reports(padded[offs:offs + chunk])
+            print("\r%3d%%" % (min(100, 100 * (offs + chunk) // len(padded)),), end='')
+            sys.stdout.flush()
+        print()
+
+        # The badge reads everything back and compares, before it answers
+        answer = BadgeMovie._read_status(wm, 30.0)
+        if answer is None:
+            sys.exit("The badge did not confirm the movie. It shows NO MOVIE if nothing was stored.")
+        status = answer[0]
+        if status == BadgeMovie.ST_DONE:
+            print("Movie stored, the badge plays it now.")
+        elif status == BadgeMovie.ST_FLASH_FAILED:
+            sys.exit(BadgeMovie._flash_failed_message())
+        elif status == BadgeMovie.ST_CRC_MISMATCH:
+            sys.exit("The movie arrived damaged and was not stored. Please try again.")
+        elif status == BadgeMovie.ST_TIMEOUT:
+            sys.exit("The badge gave up waiting for data and stored nothing. Please try again.")
+        else:
+            sys.exit("The badge did not store the movie (status %d)." % (status,))
+
+    @staticmethod
+    def _flash_failed_message():
+        return ("The badge could not write to its flash memory, no movie was stored.\n"
+                "If this badge still has the chip configuration it was sold with, enter the bootloader and run\n"
+                "  wchisp config reset\nthen flash the movie firmware again.")
+
+
 def main():
     parser = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter,
                                      description='Upload messages or graphics to a 11x44 led badge via USB HID.\nVersion %s from https://github.com/jnweiger/led-badge-ls32\n -- see there for more examples and for updates.' % __version,
@@ -1483,7 +1785,11 @@ def main():
                         action='version',
                         help="list named icons to be embedded in messages and exit.",
                         version=':' + ':  :'.join(SimpleTextAndIcons._get_named_bitmaps_keys()) + ':  ::  or e.g. :path/to/some_icon.png:')
-    parser.add_argument('message', metavar='MESSAGE', nargs='+',
+    parser.add_argument('--movie', metavar='FILE',
+                        help="Upload a long animation (GIF, PNG or WEBP with frames of exactly 44x11) to a badge running the movie firmware, instead of messages. With -P it is only checked. See README.md.")
+    parser.add_argument('--movie-fps', type=float, metavar='FPS',
+                        help="Frames per second of the movie, 0.1 to 100. Default is the timing of the file.")
+    parser.add_argument('message', metavar='MESSAGE', nargs='*',
                         help="Up to 8 message texts with embedded builtin icons or loaded images within colons(:) -- See -l for a list of builtins.")
     parser.add_argument('--mode-help', action='version', help=argparse.SUPPRESS, version="""
     
@@ -1512,6 +1818,21 @@ def main():
      (No "rotation" or "smoothing"(?) effect can be expected, though)
     """ % (sys.argv[0], sys.argv[0]))
     args = parser.parse_args()
+
+    if args.movie:
+        if args.message:
+            parser.error("--movie replaces the messages, give either one or the other")
+        movie = BadgeMovie.from_file(args.movie, args.movie_fps, args.invert)
+        print("%s: %s" % (args.movie, movie.describe()))
+        if args.preview:
+            print("\nPreview only, nothing was written to the device.")
+            sys.exit(0)
+        movie.upload(args.method, args.device_id)
+        return
+    if args.movie_fps is not None:
+        parser.error("--movie-fps needs --movie")
+    if not args.message:
+        parser.error("the following arguments are required: MESSAGE")
 
     is_12x48 = '12' in args.type or '12' in sys.argv[0]
     if not args.frame_width:
