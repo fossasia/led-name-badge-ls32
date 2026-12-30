@@ -1154,7 +1154,7 @@ class LedNameBadge:
     )
 
     @staticmethod
-    def header(lengths, speeds, modes, blinks, ants, brightness=100, date=datetime.now()):
+    def header(lengths, speeds, modes, blinks, ants, brightness=100, date=None):
         """Create a protocol header
             * length, speeds, modes, blinks, ants are iterables with at least one element
             * lengths[0] is the number of chars/byte-columns of the first text/bitmap, lengths[1] of the second,
@@ -1165,8 +1165,10 @@ class LedNameBadge:
             * blinks and ants: 0..1 or even False...True,
             * brightness, if given, is any number, but it'll be limited to 25, 50, 75, 100 (percent), here
             * date, if given, is a datetime object. It will be written in the header, but is not to be seen on the
-              devices screen.
+              devices screen. Defaults to the time of the call.
         """
+        if date is None:
+            date = datetime.now()
         try:
             lengths_sum = sum(lengths)
         except:

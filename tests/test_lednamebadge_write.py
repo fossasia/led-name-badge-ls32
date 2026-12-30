@@ -1,5 +1,5 @@
 import datetime
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from lednamebadge import LedNameBadge as testee
 
@@ -28,6 +28,14 @@ class Test(TestCase):
             testee._prepare_iterable(4, 1, 8)
         with self.assertRaises(TypeError):
             testee._prepare_iterable([], 1, 8)
+
+    def test_header_default_date_is_call_time(self):
+        later = datetime.datetime(2031, 5, 6, 7, 8, 9)
+        with mock.patch.dict(testee.header.__globals__, {'datetime': mock.Mock()}):
+            dt = testee.header.__globals__['datetime']
+            dt.now.return_value = later
+            buf = testee.header((6,), (4,), (4,), (0,), (0,))
+        self.assertEqual([31, 5, 6, 7, 8, 9], buf[38:44])
 
     def test_header_2msgs(self):
         buf = testee.header((6, 7), (5, 3), (6, 2), (0, 1), (1, 0), 75, self.test_date)
